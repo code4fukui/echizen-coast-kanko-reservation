@@ -7,16 +7,13 @@ on:
         description: "取得日（日本時間・YYYY-MM-DD）。手動で当日分を取得する場合は空欄"
         required: false
         type: string
-  schedule:
-    # 3:31分に実行 3(JST)-9+24=18(UTC)
-    - cron: '31 18 * * *'
 
 permissions:
   contents: write
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || vars.AWS_RESERVATION_SCHEDULER != 'enabled')
+    if: github.ref == 'refs/heads/main'
     name: build
     concurrency:
       group: reservation-daily-snapshot
