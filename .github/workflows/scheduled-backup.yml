@@ -2,6 +2,11 @@ name: Scheduled
 
 on:
   workflow_dispatch:
+    inputs:
+      snapshot_date:
+        description: "取得日（日本時間・YYYY-MM-DD）。手動で当日分を取得する場合は空欄"
+        required: false
+        type: string
   schedule:
     # 3:31分に実行 3(JST)-9+24=18(UTC)
     - cron: '31 18 * * *'
@@ -11,30 +16,57 @@ permissions:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || vars.AWS_RESERVATION_SCHEDULER != 'enabled')
     name: build
+    concurrency:
+      group: reservation-daily-snapshot
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v2
+        with:
+          ref: main
+      - name: Check daily snapshot
+        id: snapshot
+        env:
+          REQUESTED_DATE: ${{ inputs.snapshot_date }}
+        run: |
+          today=$(TZ=Asia/Tokyo date +%F)
+          if [[ -n "$REQUESTED_DATE" && "$REQUESTED_DATE" != "$today" ]]; then
+            echo "::error::Only today's reservation data can be collected."
+            exit 1
+          fi
+          echo "date=$today" >> "$GITHUB_OUTPUT"
+          if [[ ! -f "data/$today.csv" ]]; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: denoland/setup-deno@v1
+        if: steps.snapshot.outputs.needed == 'true'
         with:
           deno-version: v2.9.0
       - name: Setup
+        if: steps.snapshot.outputs.needed == 'true'
         run: |
           echo "${{ secrets.CLIENT_CERT }}" > client.crt
           echo "${{ secrets.CLIENT_KEY }}" > client.key
       - name: make
+        if: steps.snapshot.outputs.needed == 'true'
         run: |
           deno run -A -r update.js ${{ secrets.domain }} ${{ secrets.get_latest_hotel_api }} ${{ secrets.get_latest_rsv_sum_api }} client.key client.crt
       - name: cleanup
+        if: always()
         run: |
           rm -f client.key client.crt
       - name: commit and push
+        if: steps.snapshot.outputs.needed == 'true'
         run: |
           git config --global user.email "workflow@example.com"
           git config --global user.name "workflow user"
-          git add .
-          git commit -m 'update data' && git push ${REPO} HEAD:${{github.event.pull_request.head.ref}} || true
-          git push
+          snapshot="data/${{ steps.snapshot.outputs.date }}.csv"
+          test -s "$snapshot"
+          git add -- "$snapshot" latest_*.csv
+          git commit -m 'update data'
+          git push origin HEAD:main
       - name: Notify Slack on failure
         if: failure()
         run: |
