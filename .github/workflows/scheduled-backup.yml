@@ -7,6 +7,11 @@ on:
         description: "取得日（日本時間・YYYY-MM-DD）。手動で当日分を取得する場合は空欄"
         required: false
         type: string
+      force:
+        description: "取得済みでも当日分を再取得して上書きする"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -26,6 +31,7 @@ jobs:
       - name: Check daily snapshot
         id: snapshot
         env:
+          FORCE: ${{ inputs.force }}
           REQUESTED_DATE: ${{ inputs.snapshot_date }}
         run: |
           today=$(TZ=Asia/Tokyo date +%F)
@@ -34,7 +40,7 @@ jobs:
             exit 1
           fi
           echo "date=$today" >> "$GITHUB_OUTPUT"
-          if [[ ! -f "data/$today.csv" ]]; then
+          if [[ "$FORCE" == "true" || ! -f "data/$today.csv" ]]; then
             echo "needed=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: denoland/setup-deno@v1
@@ -62,6 +68,10 @@ jobs:
           snapshot="data/${{ steps.snapshot.outputs.date }}.csv"
           test -s "$snapshot"
           git add -- "$snapshot" latest_*.csv
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
           git commit -m 'update data'
           git push origin HEAD:main
       - name: Notify Slack on failure
